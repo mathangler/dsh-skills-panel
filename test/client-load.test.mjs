@@ -235,20 +235,24 @@ check('the badge is driven by the host\'s ownerNote, not guessed from the name',
 check('a link keeps its own badge and delete hint',
   src.includes("shortLink: 'link'") && src.includes('delHintLink'));
 
-// ── built-in skills are listed apart from the ones you install ──────────────
-// One flat list made half the rows look broken: no switch, no remove, no
-// update, and no reason given for any of it.
-console.log('\n--- the two groups ---');
-check('both languages name the groups',
-  src.includes("groupMine: 'Installed by you'") && src.includes("groupMine: '自己安装的'")
-    && src.includes("groupBuiltIn: 'Built in'") && src.includes("groupBuiltIn: '内置'"));
+// ── built-in skills get their own page ──────────────────────────────────────
+// One list held two kinds of row: half of them had no switch, no remove and no
+// update, with nothing on screen saying why. Sections in the same list still
+// read as one list, so they are separate views now.
+console.log('\n--- the built-in page ---');
+check('both languages name the tab',
+  src.includes("tabBuiltIn: 'Built in'") && src.includes("tabBuiltIn: '内置'"));
+check('the tab is its own view', src.includes("setView('builtin')") && src.includes("view === 'builtin'"));
 check('the split follows the host\'s ownerNote',
   src.includes("s.ownerNote === 'not-owned'") && src.includes("s.ownerNote === 'no-directory'"));
-check('rows are partitioned, not re-sorted by name',
-  src.includes('const mineShown = shown.filter(') && src.includes('const builtInShown = shown.filter(isBuiltIn)'));
-check('an empty group renders no heading',
-  src.includes('mineShown.length > 0') && src.includes('builtInShown.length > 0'));
-check('the heading has its own style', sheet.includes('.dshsk-grouphead{'));
+check('the installed tab lists only rows that can act',
+  src.includes('all.length - builtInAll.length'));
+check('the built-in tab carries its own count', src.includes("tt('tabBuiltIn') + ' (' + builtInAll.length + ')'"));
+check('and explains why nothing can be done there',
+  src.includes("builtInHint: 'These ship with DSH") && src.includes("builtInHint: '这些技能随 DSH"));
+check('the two pages filter independently', src.includes('const [bFilter, setBFilter] = React.useState('));
+check('the section heading style the earlier attempt needed is gone',
+  !sheet.includes('.dshsk-grouphead{') && !src.includes('groupMine'));
 
 // ── the remove button is only offered where removal can work ────────────────
 // Offering it for a built-in skill taught the user that clicking it fails: the
