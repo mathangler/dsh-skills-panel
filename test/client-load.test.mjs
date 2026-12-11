@@ -235,6 +235,21 @@ check('the badge is driven by the host\'s ownerNote, not guessed from the name',
 check('a link keeps its own badge and delete hint',
   src.includes("shortLink: 'link'") && src.includes('delHintLink'));
 
+// ── built-in skills are listed apart from the ones you install ──────────────
+// One flat list made half the rows look broken: no switch, no remove, no
+// update, and no reason given for any of it.
+console.log('\n--- the two groups ---');
+check('both languages name the groups',
+  src.includes("groupMine: 'Installed by you'") && src.includes("groupMine: '自己安装的'")
+    && src.includes("groupBuiltIn: 'Built in'") && src.includes("groupBuiltIn: '内置'"));
+check('the split follows the host\'s ownerNote',
+  src.includes("s.ownerNote === 'not-owned'") && src.includes("s.ownerNote === 'no-directory'"));
+check('rows are partitioned, not re-sorted by name',
+  src.includes('const mineShown = shown.filter(') && src.includes('const builtInShown = shown.filter(isBuiltIn)'));
+check('an empty group renders no heading',
+  src.includes('mineShown.length > 0') && src.includes('builtInShown.length > 0'));
+check('the heading has its own style', sheet.includes('.dshsk-grouphead{'));
+
 // ── the remove button is only offered where removal can work ────────────────
 // Offering it for a built-in skill taught the user that clicking it fails: the
 // host refuses, correctly, and the panel only found out afterwards.
