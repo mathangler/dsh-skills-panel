@@ -259,7 +259,24 @@ async function run() {
   ok(boot.projects.length === 1 && boot.projects[0].path === projectSub, 'workspace registry projects are reported');
 
   console.log('\n== install lands where DSH looks');
-  let r = await h.install({ source: 'acme/repo', skillId: 'delta', target: 'global' });
+/**
+ * Run an install the way the panel does: start the job, follow it, return its result.
+ */
+const runInstall = async (args, hh) => {
+  const handlersUsed = hh === undefined ? h : hh;
+  const started = await handlersUsed['install'](args);
+  if (!started || !started.ok) return started;
+  let job = started.job;
+  for (let i = 0; i < 2400 && job.state === 'running'; i += 1) {
+    await new Promise((done) => setTimeout(done, 10));
+    const poll = await handlersUsed.job({ id: job.id });
+    if (poll.ok) job = poll.job;
+  }
+  if (job.state !== 'done') return { ok: false, error: job.error || 'the install job never settled' };
+  return job.result;
+};
+
+  let r = await runInstall({ source: 'acme/repo', skillId: 'delta', target: 'global' });
   console.log('   dir:', r.dir);
   ok(r.ok === true && r.dir === join(configuredRoot, 'delta'), 'installed into the discovered root');
   ok(existsSync(join(configuredRoot, 'delta', 'SKILL.md')), 'SKILL.md is there');
@@ -273,7 +290,10 @@ async function run() {
   boot = await fallbackHandlers.bootstrap();
   console.log('   globalRoot:', boot.globalRoot);
   ok(boot.globalRoot === join(envHome, 'skills'), 'falls back to $DSH_HOME/skills');
-  const fallbackInstall = await fallbackHandlers.install({ source: 'acme/repo', skillId: 'delta', target: 'global' });
+    const fallbackInstall = await runInstall(
+      { source: 'acme/repo', skillId: 'delta', target: 'global' },
+      fallbackHandlers,
+    );
   ok(fallbackInstall.ok === true && fallbackInstall.dir === join(envHome, 'skills', 'delta'), 'installed into the fallback root');
   ok(!existsSync(profileSkills), 'still nothing under the profile');
   discoverRoot = configuredRoot;
@@ -281,7 +301,7 @@ async function run() {
 
   console.log('\n== a project install follows the repository root DSH scopes to');
   h = handlers();
-  r = await h.install({ source: 'acme/repo', skillId: 'delta', target: 'project', projectPath: projectSub });
+  r = await runInstall({ source: 'acme/repo', skillId: 'delta', target: 'project', projectPath: projectSub });
   console.log('   dir:', r.dir);
   ok(r.ok === true && r.dir === join(projectRepo, '.dsh', 'skills', 'delta'), 'installed under the .git root, not the workspace subdirectory');
   const projectList = await h.list({ projectPath: projectSub });
@@ -293,7 +313,7 @@ async function run() {
   console.log('\n== Reinstall replaces what this panel installed');
   h = handlers();
   await upstream('Delta body v2.');
-  const again = await h.install({ source: 'acme/repo', skillId: 'delta', target: 'global' });
+  const again = await runInstall({ source: 'acme/repo', skillId: 'delta', target: 'global' });
   ok(again.ok === true, 'reinstall is accepted');
   ok((await readFile(join(configuredRoot, 'delta', 'SKILL.md'), 'utf8')).includes('Delta body v2.'), 'the installed copy moved to v2');
   ok((await h.list({})).installed['acme/repo/delta'] === 'install', 'still recorded as panel-installed');
@@ -301,13 +321,13 @@ async function run() {
   console.log('\n== a folder the panel did not install is left alone');
   await mkdir(join(configuredRoot, 'epsilon'), { recursive: true });
   await writeFile(join(configuredRoot, 'epsilon', 'SKILL.md'), '---\nname: epsilon\n---\n\nHand-written.\n');
-  const foreign = await h.install({ source: 'acme/other', skillId: 'epsilon', target: 'global' });
+  const foreign = await runInstall({ source: 'acme/other', skillId: 'epsilon', target: 'global' });
   console.log('   error:', foreign.error);
   ok(foreign.ok === false && /already exists/.test(foreign.error), 'a foreign folder still refuses');
   ok((await readFile(join(configuredRoot, 'epsilon', 'SKILL.md'), 'utf8')).includes('Hand-written.'), 'its content was not touched');
 
   console.log('\n== another repository cannot replace a skill by name');
-  const stolen = await h.install({ source: 'other/repo', skillId: 'delta', target: 'global' });
+  const stolen = await runInstall({ source: 'other/repo', skillId: 'delta', target: 'global' });
   ok(stolen.ok === false, 'refused: the record names a different source');
 
   /** -------------------------------------------------------- update checks */

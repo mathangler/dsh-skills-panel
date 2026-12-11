@@ -225,7 +225,23 @@ const upd = async (args) => {
   if (process.env.DEBUG_UPD) console.log('    [job]', JSON.stringify({ state: job.state, phase: job.phase, result: job.result, error: job.error }).slice(0, 300));
   return job.result;
 };
-let r = await h.install({ source: 'acme/one', skillId: 'one', target: 'global' });
+/**
+ * Run an install the way the panel does: start the job, follow it, return its result.
+ */
+const runInstall = async (args) => {
+  const started = await h['install'](args);
+  if (!started || !started.ok) return started;
+  let job = started.job;
+  for (let i = 0; i < 2400 && job.state === 'running'; i += 1) {
+    await new Promise((done) => setTimeout(done, 10));
+    const poll = await h.job({ id: job.id });
+    if (poll.ok) job = poll.job;
+  }
+  if (job.state !== 'done') return { ok: false, error: job.error || 'the install job never settled' };
+  return job.result;
+};
+
+let r = await runInstall({ source: 'acme/one', skillId: 'one', target: 'global' });
 check('install succeeds', r.ok === true && r.dir === join(globalRoot, 'one'), r.error);
 check('the record is stamped with the current digest version', (await manifest(globalRoot)).skills.one.hashVersion === 3);
 check('and counts the files it copied', (await manifest(globalRoot)).skills.one.fileCount === 2,
@@ -316,7 +332,7 @@ await define('acme/toggle', {
   'skills/toggle/SKILL.md': '---\nname: toggle\ndescription: toggle skill.\n---\n\nToggle body.\n',
 });
 h = handlers();
-r = await h.install({ source: 'acme/toggle', skillId: 'toggle', target: 'global' });
+r = await runInstall({ source: 'acme/toggle', skillId: 'toggle', target: 'global' });
 check('the skill installs', r.ok === true, r.error);
 
 const off = await h['set-enabled']({ name: 'toggle', enabled: false });
@@ -349,7 +365,7 @@ check('and the switch was carried across', (await readToggle()).includes('disabl
 console.log('\n== an update lands back where the skill lives');
 await define('acme/proj', { 'skills/proj/SKILL.md': '---\nname: proj\ndescription: proj skill.\n---\n\nProj v1.\n' });
 h = handlers();
-r = await h.install({ source: 'acme/proj', skillId: 'proj', target: 'project', projectPath: projectSub });
+r = await runInstall({ source: 'acme/proj', skillId: 'proj', target: 'project', projectPath: projectSub });
 const projectRoot = join(projectRepo, '.dsh', 'skills');
 check('a project install lands under the repository root', r.ok === true && r.dir === join(projectRoot, 'proj'), r.error);
 

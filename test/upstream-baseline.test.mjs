@@ -238,7 +238,23 @@ const check = () => h['check-updates']({ projectPath: '' }).then((r) => r.update
 
 try {
   console.log('\n== a fresh install reads as current');
-  let r = await h.install({ source: 'acme/repo', skillId: 'delta', target: 'global' });
+/**
+ * Run an install the way the panel does: start the job, follow it, return its result.
+ */
+const runInstall = async (args) => {
+  const started = await h['install'](args);
+  if (!started || !started.ok) return started;
+  let job = started.job;
+  for (let i = 0; i < 2400 && job.state === 'running'; i += 1) {
+    await new Promise((done) => setTimeout(done, 10));
+    const poll = await h.job({ id: job.id });
+    if (poll.ok) job = poll.job;
+  }
+  if (job.state !== 'done') return { ok: false, error: job.error || 'the install job never settled' };
+  return job.result;
+};
+
+  let r = await runInstall({ source: 'acme/repo', skillId: 'delta', target: 'global' });
   ok(r.ok === true, 'installed');
   ok((await check()).status === 'current', 'current with no upstream change');
   ok((await record('delta')).upstreamHash !== undefined, 'an upstream baseline was recorded');
