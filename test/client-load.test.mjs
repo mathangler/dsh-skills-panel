@@ -10,6 +10,10 @@
  * suite: the check has to assert the exact thing that broke, not a proxy.
  */
 import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8');
@@ -272,6 +276,27 @@ check('only the sentence leaves the action bar', src.includes("className: 'dshsk
 check('the cancel stays in the action bar, after the confirm',
   src.includes("key: 'cx'") && src.indexOf("key: 'cx'") > src.indexOf("key: 'del'"));
 check('and the hint row is styled', sheet.includes('.dshsk-hintrow{'));
+
+// ── the 0.3 catalog interfaces ──────────────────────────────────────────────
+// `snapshot()` reports whether discovery finished, and `skills/change` reports
+// that something moved. Before them the panel inferred both from the filesystem,
+// which is why a refresh racing DSH's cache invalidation could hide a skill.
+console.log('\n--- the 0.3 catalog interfaces ---');
+{
+  const host = readFileSync(join(pkgRoot, 'lib/host-core.js'), 'utf8');
+  check('the catalog is read through snapshot when the host has it',
+    host.includes("typeof svc.snapshot === 'function'") && host.includes('snap.complete !== false'));
+  check('and falls back to list on an older host',
+    host.includes('return { skills: await svc.list(opts), complete: true }'));
+  check('an unfinished catalog does not prune rows',
+    host.includes('if (probes[i].gone && catalog.complete) continue;'));
+  check('the change event drives a revision',
+    host.includes("ctx.on('skills/change'") && host.includes('catalogRevision += 1'));
+  check('and the panel can ask for it',
+    host.includes("async 'catalog-revision'()") && src.includes("hostCall('catalog-revision'"));
+  check('a half answer is labelled rather than trusted',
+    src.includes("tt('discovering')") && src.includes("discovering: 'DSH is still discovering skills"));
+}
 
 console.log('');
 if (failed.length > 0) {
