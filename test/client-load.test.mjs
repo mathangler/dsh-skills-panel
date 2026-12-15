@@ -296,6 +296,15 @@ console.log('\n--- the 0.3 catalog interfaces ---');
     host.includes("async 'catalog-revision'()") && src.includes("hostCall('catalog-revision'"));
   check('a half answer is labelled rather than trusted',
     src.includes("tt('discovering')") && src.includes("discovering: 'DSH is still discovering skills"));
+  // Install polls are cleared with the panel; a bare setTimeout kept them
+  // firing for the whole download after Settings had closed.
+  check('install polling is a managed timer', src.includes('scheduleInstall(tick, 1200)')
+    && !src.includes('{ setTimeout(tick, 1200); return; }'));
+  check('and stopped on unmount', src.includes('stopInstallTimers()') && src.includes('panelAlive = false'));
+  // The catalog poll only runs where the catalog is shown, and on screen.
+  check('the catalog poll only runs on catalog views',
+    src.includes("viewNow !== 'installed' && viewNow !== 'builtin'"));
+  check('and not while the page is hidden', src.includes("document.visibilityState === 'visible'"));
 }
 
 console.log('');
