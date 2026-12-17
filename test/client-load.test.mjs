@@ -142,7 +142,7 @@ check('a sidebar row is registered', rowEntry !== undefined);
 check('addressed by the same id, so the click finds the page',
   rowEntry !== undefined && rowEntry.reg.id === registered['settings.section'].reg.id,
   rowEntry && rowEntry.reg.id);
-check('ordered at 40, after the platform rows', rowEntry !== undefined && rowEntry.reg.order === 40,
+check('ordered at 30, after the platform rows', rowEntry !== undefined && rowEntry.reg.order === 30,
   rowEntry && String(rowEntry.reg.order));
 check('the row label follows the locale', rowEntry !== undefined
   && typeof rowEntry.reg.label === 'function'
