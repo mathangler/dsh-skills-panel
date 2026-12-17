@@ -269,6 +269,32 @@ check('both languages describe the cheap check',
   src.includes("autoHint: 'Checks compare commit ids, so nothing is downloaded.'")
     && src.includes('检查只比对提交编号'));
 
+// ── the page fills its column, and the hint moved to the toolbar ───────────
+// The footer hint sat under the list and stopped it short of the bottom with a
+// wide blank area after it. The list now fills the column and the same two
+// facts moved onto the check button and the quiet label beside it.
+console.log('\n--- the full-page layout ---');
+check('the footer hint is gone from the list body', !src.includes("key: 'auto'"));
+check('the check button explains itself as a tooltip',
+  src.includes("disabled: checking, title: tt('autoHint')"));
+check('the last-check age is a quiet label in the toolbar beside it',
+  src.includes("key: 'lc'") && src.includes("tt('lastCheck') + ' ' + lastCheckText()"));
+check('the label carries both facts as its tooltip',
+  src.includes("title: tt('autoHint') + '  \\u00b7  ' + tt('lastCheck') + ' ' + lastCheckText()"));
+check('the page column is centred and capped like the other main pages',
+  sheet.includes('max-width:calc(960px + 2 * clamp(24px, 4vw, 48px))')
+    && sheet.includes('margin:0 auto')
+    && sheet.includes('.dshsk-page{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden;align-items:center}'));
+check('the body stretches to the column bottom',
+  sheet.includes('.dshsk-pagebody{flex:1;min-height:0;display:flex;flex-direction:column;')
+    && sheet.includes('.dshsk-pagebody>.dshsk-wrap{flex:1;min-height:0;padding:0 0 12px}')
+    && sheet.includes('.dshsk-pagebody .dshsk-body{flex:1;min-height:0}'));
+check('and the list fills it rather than stopping at a max-height',
+  sheet.includes('.dshsk-pagebody .dshsk-list{flex:1;min-height:0;max-height:none}')
+    && sheet.includes('.dshsk-list{display:flex;flex-direction:column;max-height:max(220px, calc(100vh - 400px));overflow:auto;'));
+check('the settings section keeps its own list height',
+  !sheet.includes('.dshsk-list{display:flex;flex-direction:column;max-height:none'));
+
 // ── the label for skills that ship inside a package ─────────────────────────
 // The badge used to read "非 DSH 所有" / "not DSH-owned", which said the
 // opposite of what it meant: these skills are usually DSH's own, shipped inside
