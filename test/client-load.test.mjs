@@ -127,6 +127,54 @@ check('no document-scanning glyph hack survives',
   !src.includes('MutationObserver') && !src.includes('data-dsh-skills-nav')
     && !sheet.includes('mask:url("data:image/svg+xml'));
 
+// ── the left-sidebar entry and the full page it opens ──────────────────────
+// 0.3 pairs a row in `sidebar.panellist` with a page in `main` by one id: the
+// shell's row click selects that panel, and a row whose id has no page throws
+// on click. Both must be registered with the section's own id, and the row's
+// order puts it after the platform's own entries.
+console.log('\n--- the sidebar entry ---');
+const SECTION_ID = 'skills';
+const mainEntry = registered['main'];
+const rowEntry = registered['sidebar.panellist'];
+check('a main-area page is registered', mainEntry !== undefined && typeof mainEntry.comp === 'function');
+check('keyed by the same id as the settings section', mainEntry !== undefined && mainEntry.reg.key === SECTION_ID);
+check('a sidebar row is registered', rowEntry !== undefined);
+check('addressed by the same id, so the click finds the page',
+  rowEntry !== undefined && rowEntry.reg.id === registered['settings.section'].reg.id,
+  rowEntry && rowEntry.reg.id);
+check('ordered at 40, after the platform rows', rowEntry !== undefined && rowEntry.reg.order === 40,
+  rowEntry && String(rowEntry.reg.order));
+check('the row label follows the locale', rowEntry !== undefined
+  && typeof rowEntry.reg.label === 'function'
+  && (rowEntry.reg.label() === '技能' || rowEntry.reg.label() === 'Skills'),
+  rowEntry && String(rowEntry.reg.label && rowEntry.reg.label()));
+const rowIcon = rowEntry === undefined ? null : rowEntry.comp({ size: 18, active: true });
+check('the row draws the same cap as the settings nav',
+  rowIcon !== null && rowIcon.type === 'svg'
+    && rowIcon.props.width === 18 && rowIcon.props.height === 18
+    && rowIcon.children.some((c) => c.type === 'path' && String(c.props.d).includes('M1.2 6.3')),
+  rowIcon && rowIcon.type);
+check('and that icon is the section icon component', rowEntry !== undefined
+  && rowEntry.comp === registered['settings.section.icon'].comp);
+// The page is a full-area frame around the very same panel component.
+const pageEl = mainEntry === undefined ? null : mainEntry.comp({});
+const pageKids = pageEl && Array.isArray(pageEl.children) ? pageEl.children : [];
+const pageTitle = pageKids[0] && pageKids[0].children && pageKids[0].children[0];
+const pageBody = pageKids[1];
+check('the page has a title and the panel inside it',
+  pageKids.length === 2 && pageTitle && pageTitle.children.length === 1
+    && pageBody && pageBody.children && pageBody.children.length === 1
+    && pageBody.children[0].type === registered['settings.section'].comp,
+  pageKids.length + ' kids');
+check('a title text is shown', pageTitle !== undefined
+  && (String(pageTitle.children[0]) === '技能' || String(pageTitle.children[0]) === 'Skills'),
+  pageTitle && String(pageTitle.children[0]));
+check('the page frame has its own styles',
+  sheet.includes('.dshsk-page{') && sheet.includes('.dshsk-pagehead{') && sheet.includes('.dshsk-pagetitle{'));
+check('the page tells the panel not to repeat its title',
+  pageBody && pageBody.children[0].props && pageBody.children[0].props.inPage === true
+    && src.includes('inPage ? null : h(') && src.includes("h(Panel, { inPage: true })"));
+
 // ── the panel and the host agree on the method set ──────────────────────────
 console.log('\n--- client/host method agreement ---');
 const hostKeys = Object.keys(createHandlers({ get: () => undefined, skills: { list: async () => [] } }, {})).sort();
