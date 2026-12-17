@@ -294,6 +294,13 @@ check('and the list fills it rather than stopping at a max-height',
     && sheet.includes('.dshsk-list{display:flex;flex-direction:column;max-height:max(220px, calc(100vh - 400px));overflow:auto;'));
 check('the settings section keeps its own list height',
   !sheet.includes('.dshsk-list{display:flex;flex-direction:column;max-height:none'));
+// The settings dialog gives the head band a painted background so it stays
+// readable over the scrolling list; the main-area page draws the same band over
+// the page's own (dark) surface, where that paint reads as a grey-white slab.
+check('the page head band paints nothing over the page background',
+  sheet.includes('.dshsk-pagebody .dshsk-head{flex:none;background:transparent}'));
+check('the settings head band keeps its paint',
+  sheet.includes('.dshsk-head{position:sticky;top:0;z-index:6;display:flex;flex-direction:column;gap:12px;padding:1px 0 8px;background:var(--dsw-alias-bg-layer-2)}'));
 
 // ── the label for skills that ship inside a package ─────────────────────────
 // The badge used to read "非 DSH 所有" / "not DSH-owned", which said the
