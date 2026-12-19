@@ -90,6 +90,14 @@ check('registers the skills section',
 check('section label is a thunk',
   registered['settings.section'] !== undefined
     && typeof registered['settings.section'].reg.label === 'function');
+// The settings shell sorts `settings.section` by priority, then order, then
+// registration order. Remote connection is order 25 and archived sessions is
+// order 40; 30 puts Skills after the former and before the latter without a
+// tie, so the two sections never trade places with the registration order.
+check('sits after remote connection (25) and before archived sessions (40)',
+  registered['settings.section'] !== undefined
+    && registered['settings.section'].reg.order === 30,
+  registered['settings.section'] && String(registered['settings.section'].reg.order));
 
 // ── the settings nav glyph ──────────────────────────────────────────────────
 // Reported symptom: the settings sidebar showed the generic settings gear. The
