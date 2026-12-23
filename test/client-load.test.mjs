@@ -379,21 +379,43 @@ console.log('\n--- the 0.3 catalog interfaces ---');
     host.includes('return { skills: await svc.list(opts), complete: true }'));
   check('an unfinished catalog does not prune rows',
     host.includes('if (probes[i].gone && catalog.complete) continue;'));
-  check('the change event drives a revision',
-    host.includes("ctx.on('skills/change'") && host.includes('catalogRevision += 1'));
-  check('and the panel can ask for it',
-    host.includes("async 'catalog-revision'()") && src.includes("hostCall('catalog-revision'"));
+  check('the change event drives a revision and broadcasts it',
+    host.includes("ctx.on('skills/change'") && host.includes('catalogRevision += 1')
+      && host.includes("broadcast('catalog', { revision: catalogRevision })"));
+  check('the revision is still readable over HTTP', host.includes("async 'catalog-revision'()"));
   check('a half answer is labelled rather than trusted',
     src.includes("tt('discovering')") && src.includes("discovering: 'DSH is still discovering skills"));
-  // Install polls are cleared with the panel; a bare setTimeout kept them
-  // firing for the whole download after Settings had closed.
-  check('install polling is a managed timer', src.includes('scheduleInstall(tick, 1200)')
-    && !src.includes('{ setTimeout(tick, 1200); return; }'));
-  check('and stopped on unmount', src.includes('stopInstallTimers()') && src.includes('panelAlive = false'));
-  // The catalog poll only runs where the catalog is shown, and on screen.
-  check('the catalog poll only runs on catalog views',
-    src.includes("viewNow !== 'installed' && viewNow !== 'builtin'"));
-  check('and not while the page is hidden', src.includes("document.visibilityState === 'visible'"));
+  // The panel no longer polls for the catalog, jobs, or a job's state.
+  check('the panel stops polling for the catalog and for jobs',
+    !src.includes("hostCall('catalog-revision'") && !src.includes("hostCall('job'")
+      && !src.includes("hostCall('jobs'") && !src.includes('setTimeout(tick, 1200)')
+      && !src.includes('catalogTimer = setTimeout(tick'));
+  check('it opens one SSE stream while mounted',
+    src.includes("new EventSource(CHANNEL + '/events')") && src.includes("addEventListener('catalog'")
+      && src.includes("addEventListener('job'"));
+  check('and closes it on unmount', src.includes('es.close()'));
+  check('the stream carries the catalog and job frames',
+    host.includes('function openEvents(req, res)')
+      && host.includes("res.setHeader('content-type', 'text/event-stream; charset=utf-8')")
+      && host.includes("Object.defineProperty(handlers, 'openEvents'")
+      && host.includes("broadcast('job', snapshot(meta, view))"));
+  const route = readFileSync(join(pkgRoot, 'lib/index.js'), 'utf8');
+  check('the route hands GET events to the stream after the same fence',
+    route.includes("if (endpoint === 'events')") && route.includes('handlers.openEvents(req, res)'));
+  // Jobs go to the host's own ctx.jobs registry (0.4) when it is present, with
+  // the old private table kept only as the fallback for older hosts.
+  check('jobs start in ctx.jobs when the host has it',
+    host.includes('function nativeJobRegistry()') && host.includes('nativeReg.start({')
+      && host.includes("kind: nativeKind") && host.includes("const nativeKind = kind === 'update' ? 'skills-update' : 'skills-install'"));
+  check('progress is the native progress line and an SSE frame',
+    host.includes('handle.updateProgress(String(value))') && host.includes('notifyJob(meta)'));
+  check('settlement is reported from the native lifecycle and prunes history',
+    host.includes('pruneNativeJobs(nativeReg)') && host.includes('reg.remove(id)')
+      && host.includes('meta.result = result;'));
+  check('the native job is cancelled through the registry hook',
+    host.includes('cancel(reason) {') && host.includes("cancelReason = reason || 'Cancelled'"));
+  check('old hosts without ctx.jobs still use the private table',
+    host.includes('const jobs = new Map()') && host.includes('jobSeq += 1'));
 }
 
 console.log('');
