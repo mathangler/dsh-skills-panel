@@ -498,6 +498,19 @@ console.log('\n--- GitHub repository install ---');
       && host.includes('{ refSpec: jobRef, job: j }'));
 }
 
+// An install's completion is reported from the long-lived SSE listener, which
+// closes over helpers created on the first render. The note must be stamped
+// with the tab that is current *now*, or a GitHub/skills.sh install started
+// under 搜索安装 says nothing there and only appears under 已安装.
+console.log('\n--- install result shows in the tab where it was started ---');
+check('the success/failure note follows the latest tab, not the first render',
+  src.includes("let viewNow = 'installed';")
+    && src.includes('viewNow = view;')
+    && src.includes('const say = (text) => setNote({ v: viewNow, text: String(text) });'));
+check('the note is still shown only for its own tab', src.includes("const noteForView = (note !== null && note.v === view) ? note.text : '';"));
+check('the SSE job path reports settlement through say', src.includes("say('OK ' + r.name + ' -> ' + r.dir")
+  && src.includes("say('FAILED: ' + d2)"));
+
 console.log('');
 if (failed.length > 0) {
   console.error('FAILED: ' + failed.length + ' of ' + (passed + failed.length) + ': ' + failed.join('; '));
