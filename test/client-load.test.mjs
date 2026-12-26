@@ -517,6 +517,18 @@ check('the note is still shown only for its own tab', src.includes("const noteFo
 check('the SSE job path reports settlement through say', src.includes("say('OK ' + r.name + ' -> ' + r.dir")
   && src.includes("say('FAILED: ' + d2)"));
 
+// The GitHub tab is a tab like the others: plain bars and the shared list/row/
+// tag vocabulary, not a separate card with its own list styling.
+console.log('\n--- the GitHub tab uses the shared tab styling ---');
+check('no separate card around the GitHub form', sheet.includes('.dshsk-gh{display:flex;flex-direction:column;gap:10px}')
+  && !sheet.includes('.dshsk-gh{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:'));
+check('candidates are shared rows inside the shared list', src.includes("className: 'dshsk-row',")
+  && src.includes("h('div', { className: 'dshsk-list', key: 'list' }, ghRows)")
+  && !src.includes('dshsk-ghitem') && !src.includes('dshsk-ghlist'));
+check('candidate name, path and meta use the shared name/tag styles', src.includes("h('span', { className: 'dshsk-tag' }, c.rel === '' ? tt('ghRootPath') : c.rel)")
+  && src.includes("h('span', { className: 'dshsk-tag', key: 's' }, String(ghInfo.source))")
+  && sheet.includes('.dshsk-tag{border:.5px solid var(--dsw-alias-border-l3)'));
+
 console.log('');
 if (failed.length > 0) {
   console.error('FAILED: ' + failed.length + ' of ' + (passed + failed.length) + ': ' + failed.join('; '));
