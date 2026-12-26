@@ -431,12 +431,18 @@ console.log('\n--- GitHub repository install ---');
   check('the client calls both, and the method set still agrees with the host',
     called.has('github-inspect') && called.has('github-install')
       && ['github-inspect', 'github-install'].every((k) => hostKeys.includes(k)));
-  check('the block sits on the Find & install tab above the skills.sh search',
-    src.includes('const findHead = [') && src.includes('githubBlock,')
-      && src.indexOf('const findHead = [') < src.indexOf('githubBlock,')
-      && src.indexOf('githubBlock,') < src.indexOf("key: 'sb'"));
-  check('no new tab was added for it', !src.includes("setView('github')")
-    && !src.includes('githubTab') && src.includes("setView('find')"));
+  check('GitHub install has its own tab, separate from skills.sh search',
+    src.includes("tabGithub: 'GitHub install'") && src.includes("tabGithub: 'GitHub 安装'")
+      && src.includes("setView('github')") && src.includes("tt('tabGithub')"));
+  check('the GitHub block lives in that tab, not in the Find & install head',
+    src.includes('const githubHead = [') && src.includes('githubBlock,')
+      && src.indexOf('githubBlock,', src.indexOf('const githubHead = [')) > 0
+      && !src.slice(src.indexOf('const findHead = ['), src.indexOf('const findBody = [')).includes('githubBlock'));
+  check('view github selects the GitHub head and body',
+    src.includes("(view === 'github' ? githubHead :") && src.includes("(view === 'github' ? githubBody :"));
+  check('rate-limited GitHub entries fall back to the archive instead of unreachable',
+    host.includes('if (isGithub(it.e)) {') && host.includes('viaArchive.push({ s: it.s, e: it.e, gh: true });')
+      && host.includes('if (isGithub(e)) {') && host.includes('viaArchive.push({ s, e, gh: true });'));
   check('the URL input carries the requested placeholder in both languages',
     src.includes("ghUrl: 'owner/repo or GitHub link'") && src.includes("ghUrl: 'owner/repo 或 GitHub 链接'")
       && src.includes('placeholder: tt(\'ghUrl\')'));
