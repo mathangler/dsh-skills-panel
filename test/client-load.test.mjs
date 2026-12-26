@@ -418,6 +418,86 @@ console.log('\n--- the 0.3 catalog interfaces ---');
     host.includes('const jobs = new Map()') && host.includes('jobSeq += 1'));
 }
 
+// ── installing straight from a GitHub repository ────────────────────────────
+// The block lives on the existing Find & install tab, above the skills.sh
+// search. Reading lists candidates; installing is a second call and a host job,
+// and a locally edited reinstall asks for confirmation on its own candidate row.
+console.log('\n--- GitHub repository install ---');
+{
+  const host = readFileSync(join(pkgRoot, 'lib/host-core.js'), 'utf8');
+  check('the GitHub inspect and install endpoints exist on the host',
+    host.includes("async 'github-inspect'(args)")
+      && host.includes("async 'github-install'(args)"));
+  check('the client calls both, and the method set still agrees with the host',
+    called.has('github-inspect') && called.has('github-install')
+      && ['github-inspect', 'github-install'].every((k) => hostKeys.includes(k)));
+  check('the block sits on the Find & install tab above the skills.sh search',
+    src.includes('const findHead = [') && src.includes('githubBlock,')
+      && src.indexOf('const findHead = [') < src.indexOf('githubBlock,')
+      && src.indexOf('githubBlock,') < src.indexOf("key: 'sb'"));
+  check('no new tab was added for it', !src.includes("setView('github')")
+    && !src.includes('githubTab') && src.includes("setView('find')"));
+  check('the URL input carries the requested placeholder in both languages',
+    src.includes("ghUrl: 'owner/repo or GitHub link'") && src.includes("ghUrl: 'owner/repo 或 GitHub 链接'")
+      && src.includes('placeholder: tt(\'ghUrl\')'));
+  check('there is a read button with loading and error states',
+    src.includes("ghRead: 'Read repository', ghReading: 'Reading repository...'")
+      && src.includes("ghRead: '读取仓库', ghReading: '正在读取仓库…'")
+      && src.includes("hostCall('github-inspect', { url: ghUrl })")
+      && src.includes("setGhReading(true)") && src.includes("setGhErr(")
+      && src.includes("tt('ghReading') : tt('ghRead')"));
+  check('the read call is re-parseable and only sends the URL',
+    /hostCall\('github-inspect', \{ url: ghUrl \}\)/.test(src));
+  check('candidates show name, description and repository path',
+    src.includes("h('span', { className: 'dshsk-name' }, c.name)")
+      && src.includes("c.description ? h('div', { className: 'dshsk-desc' }, c.description) : null")
+      && src.includes("c.rel === '' ? tt('ghRootPath') : c.rel"));
+  check('multiple candidates are single-select radio buttons',
+    src.includes("type: 'radio', className: 'dshsk-radio', name: 'dshsk-gh-choice'")
+      && src.includes("setGhPick(list.length === 1 ? list[0].rel : null)")
+      && src.includes("ghCandidates.length > 1 ? h('span', { key: 'h' }, tt('ghPickHint')) : null"));
+  check('a single candidate is installable at once',
+    src.includes('const single = ghCandidates.length === 1;')
+      && src.includes('(single || picked) ?') && src.includes("tt('ghInstall')"));
+  check('the install call sends exactly url, path, target, projectPath and force',
+    /hostCall\('github-install', \{\s*url: ghUrl, path: c\.rel, target: target, projectPath: pp, force: force === true,\s*\}\)/.test(src));
+  check('the install is followed as a job, with a row key computed from the answer',
+    src.includes('ghJobs[String(job.id)] = { key: key, rel: c.rel, gen: ghGenNow };')
+      && src.includes('followInstall(Object.assign({}, job, { key: job.key || key }), job.key || key)')
+      && src.includes('const busy = ghBusy[key] === true;'));
+  check('SSE settlement clears the row by job id',
+    src.includes('const gh = ghJobs[String(job.id)];')
+      && src.includes('if (gh.gen === ghGenNow) setGhConfirm(gh.rel);')
+      && src.includes('if (r.locallyModified && gh) {'));
+  check('a locally edited same-source reinstall asks for confirmation in the row',
+    src.includes('onGithubInstall(c, true)') && src.includes("tt('ghOverwrite')")
+      && src.includes("tt('ghLocal')") && src.includes('setGhConfirm(null)'));
+  check('both languages carry the overwrite and follow/pinned wording',
+    src.includes("ghOverwrite: 'Overwrite anyway'") && src.includes("ghOverwrite: '确认覆盖'")
+      && src.includes("ghFollow: 'follows the branch', ghFixed: 'fixed version, not checked for updates'")
+      && src.includes("ghFollow: '跟随该分支', ghFixed: '固定版本，不检查更新'")
+      && src.includes("pinnedVersion: 'pinned version'") && src.includes("pinnedVersion: '固定版本'"));
+  check('an installed row shows the upstream source, and the path when nested',
+    src.includes('if (s.github) {') && src.includes("s.github.path ? ' / ' + s.github.path : ''")
+      && src.includes('tt(\'ghUpstream\') + \' \' + upstream'));
+  check('a pinned row shows its pinned marker and offers no Update button',
+    src.includes("tags.push(h('span', { className: 'dshsk-tag dshsk-warn', key: 'pin' }, tt('pinnedVersion')))")
+      && src.includes('if (s.mode === \'install\' && !(s.github && s.github.pinned)) {'));
+  check('the check summary does not count fixed entries as checked',
+    src.includes('if (x.mode === \'install\' && !(x.github && x.github.pinned)) total += 1;'));
+  check('the host exposes github metadata only for GitHub records',
+    host.includes("if (e.origin === 'github') {") && host.includes('pinned: e.follow === false')
+      && host.includes('follow: e.follow !== false'));
+  check('the host refuses fixed versions in update, and skips them in the check',
+    host.includes('This skill is pinned to a fixed') && host.includes('if (isGithub(e) && e.follow === false) continue;'));
+  check('the host reads GitHub updates at the recorded path and branch, freshly',
+    host.includes('fetchGithubDoc(String(e.source), ref, rel, { fresh: true })')
+      && host.includes('githubInstallCore(String(e.source), rel, root,'));
+  check('the host job re-resolves the ref from the parsed URL before installing',
+    host.includes('jobRef = await resolveGithubRef(parsed);')
+      && host.includes('{ refSpec: jobRef, job: j }'));
+}
+
 console.log('');
 if (failed.length > 0) {
   console.error('FAILED: ' + failed.length + ' of ' + (passed + failed.length) + ': ' + failed.join('; '));
