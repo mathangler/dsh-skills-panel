@@ -119,6 +119,10 @@ check('a skills/change broadcasts a catalog frame with the new revision',
 
 const second = await handlers.install({ source: 'acme/demo', skillId: 'second-skill', projectPath: '' });
 await settle(second.job.id);
+// The registry's terminal state flips in its own `.then`; the plugin announces
+// the settlement one macrotask later (`notifyJobSoon`), so let that timer fire
+// before reading the stream — otherwise this check races the broadcast.
+await new Promise((r) => setTimeout(r, 30));
 const frames = stream.chunks.join('');
 check('a running job pushes job frames', frames.includes(second.job.id) && frames.includes('event: job'));
 check('and its settlement reaches the stream', frames.includes('"state":"done"') || frames.includes('"state":"failed"'), frames.slice(-300));
