@@ -20,6 +20,10 @@ the package's declared [display metadata](#display-metadata).
 
 **Installed tab**
 
+- Works before any conversation exists: with no live Agent (for example the
+  desktop app's start screen) the panel reads the host-level catalog — user and
+  project skills — instead of refusing to load. Preset-scoped layers that belong
+  to an Agent appear once a session is live.
 - Lists the effective skill set for a scope, with a source badge per skill
   (`user-dsh`, `project-dsh`, a preset, an agent preset, …) and a marker when a
   project skill overrides a global one of the same name.

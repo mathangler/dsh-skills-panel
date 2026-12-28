@@ -156,6 +156,12 @@ let discoverRoot = configuredRoot;
 
 const agent = { id: 'agent-1', session: { header: { cwd: projectSub } } };
 
+/** Who is live in the `agents` service: the usual Agent, nobody, or no service at all (`null`). */
+let liveAgents = [agent];
+
+/** Every `options.scope` the panel handed `ctx.skills`, so a test can see what it asked for. */
+const seenScopes = [];
+
 /** A discovery snapshot the watcher has not dropped yet, or null for a fresh scan. */
 let staleCatalogue = null;
 
@@ -171,7 +177,13 @@ async function freshCatalogue(options = {}) {
 
 const ctx = {
   get(name) {
-    if (name === 'agents') return { get: () => agent, list: () => [agent] };
+    if (name === 'agents') {
+      if (liveAgents === null) return undefined;
+      return {
+        get: (id) => liveAgents.find((a) => a.id === id),
+        list: () => [...liveAgents],
+      };
+    }
     if (name === 'workspaceRegistry') {
       return { list: () => [{ id: 'workspace-1', title: 'app', path: projectSub }] };
     }
@@ -200,6 +212,7 @@ const ctx = {
   },
   skills: {
     async list(options = {}) {
+      seenScopes.push(options.scope);
       // When set, answer from the snapshot DSH's watcher has not invalidated
       // yet. That is the race the panel's post-remove refresh used to lose.
       if (staleCatalogue !== null) return staleCatalogue;
@@ -222,11 +235,11 @@ const ctx = {
       // DSH does not cache definitions: a load reads the file, so a deleted
       // skill reports "not found" even while the catalog still lists it.
       try {
-        await readFile(found.path, 'utf8');
+        const content = await readFile(found.path, 'utf8');
+        return { ...found, content };
       } catch (e) {
         return undefined;
       }
-      return found;
     },
   },
 };
@@ -449,6 +462,34 @@ const runUpdate = async (args) => {
   ok(etaAgain.ok === false && /not found/i.test(String(etaAgain.error)),
     'a second remove still reports it is gone, as the stale catalog says nothing about the file');
   staleCatalogue = null;
+
+  /** ------------------------------------- a host with no live conversation */
+
+  console.log('\n== with no live session, the panel reads the host catalog itself');
+  // The desktop app can show Settings before any conversation exists. DSH's
+  // `agents.list()` is then empty, and an older host may expose no agents
+  // service at all. The skill registry still answers for the host layer when
+  // no `scope` is passed, so the panel must not ask for a live session first.
+  liveAgents = [];
+  seenScopes.length = 0;
+  const noAgentList = await h.list({ projectPath: projectSub });
+  ok(noAgentList.ok === true, 'list answers instead of asking for a live session');
+  ok(noAgentList.skills.some((s) => s.name === 'delta'), 'the installed skill is still listed');
+  ok(noAgentList.skills.some((s) => s.name === 'alpha'), 'the user-level skill is listed too');
+  ok(seenScopes.length > 0 && seenScopes.every((s) => s === undefined),
+    'the host layer was read without an agent scope');
+  seenScopes.length = 0;
+  const noAgentBody = await h.body({ name: 'delta', projectPath: projectSub });
+  ok(noAgentBody.ok === true && /Delta body/.test(String(noAgentBody.content)), 'the detail view reads the skill');
+  const noAgentOff = await h['set-enabled']({ name: 'delta', projectPath: projectSub, enabled: false });
+  const noAgentOn = await h['set-enabled']({ name: 'delta', projectPath: projectSub, enabled: true });
+  ok(noAgentOff.ok === true && noAgentOn.ok === true, 'the model-context switch still writes frontmatter');
+  ok(seenScopes.every((s) => s === undefined), 'no lookup invented an agent scope');
+  liveAgents = null;
+  const noServiceList = await h.list({});
+  ok(noServiceList.ok === true && noServiceList.skills.some((s) => s.name === 'delta'),
+    'a host that exposes no agents service is read the same way');
+  liveAgents = [agent];
 
   /** --------------------------------------------------------------- report */
 }
