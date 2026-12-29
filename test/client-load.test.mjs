@@ -575,6 +575,37 @@ check('candidate name, path and meta use the shared Checkbox and Tag components'
     && src.includes("tagEl('s', 'neutral', String(ghInfo.source))")
     && sheet.includes('.dshsk-tag{display:inline-flex;align-items:center;border-radius:999px;'));
 
+// One row, one control height. Page/toolbar and form actions are md (36px);
+// actions inside a list row are sm (28px). The refresh control used to be the
+// lone sm Button in the 36px installed toolbar, and list rows mixed sm links
+// with md install Buttons. The official Input keeps its own height.
+console.log('\n--- controls sharing a row share a size ---');
+const installedHeadStart = src.indexOf('const installedHead = [');
+const installedHeadEnd = src.indexOf('const installedBody = [', installedHeadStart);
+const installedHeadSrc = installedHeadStart >= 0 && installedHeadEnd > installedHeadStart
+  ? src.slice(installedHeadStart, installedHeadEnd) : '';
+check('the installed toolbar actions are all md Buttons',
+  installedHeadSrc.includes("variant: 'ghost', size: 'md', key: 'rf'")
+    && installedHeadSrc.includes("variant: 'primary', size: 'md', key: 'ck'")
+    && !installedHeadSrc.includes("size: 'sm'"));
+const renderResultStart = src.indexOf('const renderResult = (r) => {');
+const renderResultEnd = src.indexOf("return h('div', { className: 'dshsk-row', key: k }, kids);", renderResultStart);
+const renderResultSrc = renderResultStart >= 0 && renderResultEnd > renderResultStart
+  ? src.slice(renderResultStart, renderResultEnd) : '';
+check('every action in a search result row is a compact sm Button',
+  renderResultSrc !== '' && !renderResultSrc.includes("size: 'md'")
+    && (renderResultSrc.match(/size: 'sm'/g) || []).length === 3);
+const ghRowsStart = src.indexOf('const ghRows = ghCandidates.map');
+const ghRowsEnd = src.indexOf('const githubBlock =', ghRowsStart);
+const ghRowsSrc = ghRowsStart >= 0 && ghRowsEnd > ghRowsStart
+  ? src.slice(ghRowsStart, ghRowsEnd) : '';
+check('every action on a GitHub candidate row is a compact sm Button',
+  ghRowsSrc !== '' && !ghRowsSrc.includes("size: 'md'")
+    && (ghRowsSrc.match(/size: 'sm'/g) || []).length === 3);
+check('form rows keep the official Input height instead of overriding it',
+  sheet.includes('.dshsk-input{flex:1 1 auto;min-width:170px}')
+    && !/\.dshsk-input\{[^}]*height:/.test(sheet));
+
 // ── rendering the panel: official primitives, then the local fallback ──────
 //
 // The checked-in bundle must use DSH's own controls when the shared module
@@ -723,7 +754,7 @@ check('the panel state order is the one the render test seeds',
 const refreshFirst = buttonWithText(firstOfficial, '刷新');
 const checkFirst = buttonWithText(firstOfficial, '检查全部更新');
 check('header actions are official Buttons at the agreed sizes',
-  refreshFirst !== undefined && refreshFirst.props.variant === 'ghost' && refreshFirst.props.size === 'sm'
+  refreshFirst !== undefined && refreshFirst.props.variant === 'ghost' && refreshFirst.props.size === 'md'
     && checkFirst !== undefined && checkFirst.props.variant === 'primary' && checkFirst.props.size === 'md'
     && typeof checkFirst.props.onClick === 'function'
     && checkFirst.props.title === '检查只比对提交编号，不下载任何内容。');
@@ -820,8 +851,8 @@ check('a candidate selection flows through Checkbox.onChange and stays single-se
   pickedBoxes.find((b) => b.props.label === 'Demo skill').props.checked === true
     && pickedBoxes.find((b) => b.props.label === 'repo-root').props.checked === false);
 const ghInstall = buttonWithText(pickedOfficial, '安装这个技能');
-check('the GitHub install action is an official md primary Button',
-  ghInstall !== undefined && ghInstall.props.variant === 'primary' && ghInstall.props.size === 'md'
+check('the GitHub install action is an official sm primary Button',
+  ghInstall !== undefined && ghInstall.props.variant === 'primary' && ghInstall.props.size === 'sm'
     && ghInstall.props.disabled === false && typeof ghInstall.props.onClick === 'function');
 const ghInput = pickedOfficial.official.find((e) => e.name === 'Input'
   && e.props.placeholder === 'owner/repo 或 GitHub 链接');
