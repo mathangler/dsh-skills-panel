@@ -72,6 +72,9 @@ check('install returns a running job snapshot', started.ok === true && started.j
 check('its id comes from the native registry', started.job && started.job.id === 'skills-install-t1', started.job && started.job.id);
 check('the registry was asked to start skills-install', emitted.some((e) => e.type === 'started' && e.spec.kind === 'skills-install' && e.spec.label === 'demo-skill'));
 check('the wire key is source/skillId for the panel row', started.job && started.job.key === 'acme/demo/demo-skill', started.job && started.job.key);
+const scoped = await handlers.install({ source: 'acme/demo', skillId: 'scoped-skill', projectPath: 'C:\\demo-project' });
+check('a job snapshot carries the project scope it was started for',
+  scoped.ok === true && scoped.job.projectPath === 'C:\\demo-project', JSON.stringify(scoped).slice(0, 180));
 
 // Let the async task finish and the native done promise settle.
 const settle = async (id) => {
@@ -81,6 +84,7 @@ const settle = async (id) => {
   }
 };
 await settle('skills-install-t1');
+await settle(scoped.job.id);
 const nativeRec = registry.get('skills-install-t1');
 const after = await handlers.job({ id: 'skills-install-t1' });
 check('the native record settled', nativeRec.status === 'completed' || nativeRec.status === 'failed', nativeRec ? nativeRec.status : 'none');

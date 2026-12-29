@@ -253,7 +253,7 @@ const reportStart = src.indexOf('const reportJob = (job) => {');
 const reportEnd = src.indexOf('const followJob = (job) => {');
 const reportJobSrc = reportStart >= 0 && reportEnd > reportStart
   ? src.slice(reportStart, reportEnd) : '';
-const currentMark = "mark(job.name, { status: 'current', ...(r.rebased === true ? { rebased: true } : {}) });";
+const currentMark = "mark(job.name, { status: 'current', ...(r.rebased === true ? { rebased: true } : {}) }, scope);";
 check('the finished-update reporter is present', reportJobSrc !== '');
 check('a successful update records the row as current instead of deleting it',
   reportJobSrc.includes(currentMark) && !reportJobSrc.includes('mark(job.name, null)'));
@@ -267,6 +267,28 @@ check('the Update button is disabled by current-and-not-rebased',
     && src.includes('disabled: updatingName === s.name || known,'));
 check('the update count only counts rows still marked update',
   src.includes("return updates[k] !== undefined && updates[k] !== null && updates[k].status === 'update';"));
+// A job settles through the long-lived SSE listener, which was created on the
+// first render. The old mark() copied that render's `updates`, so the second
+// settled update replaced the map with a stale one and revived the first row's
+// Update button. The map must be merged from the live store on every report.
+const markStart = src.indexOf('const mark = (key, value, scope) => {');
+const markEnd = src.indexOf('const load = (projectPath) => {', markStart);
+const markSrc = markStart >= 0 && markEnd > markStart ? src.slice(markStart, markEnd) : '';
+check('a settled job merges into the latest store snapshot, not a stale render copy',
+  markSrc.includes('const current = (store.get() && store.get()[target]) || {};')
+    && markSrc.includes('const next = Object.assign({}, current);')
+    && !markSrc.includes('Object.assign({}, updates)'));
+check('update reports carry the job project scope and only reload the visible scope',
+  reportJobSrc.includes("const scope = typeof job.projectPath === 'string' ? job.projectPath : ppNow;")
+    && reportJobSrc.includes("if (scope === ppNow) load(scope);"));
+const installReportStart = src.indexOf('const reportInstall = (job) => {');
+const installReportEnd = src.indexOf('const followInstall = (job, key) => {', installReportStart);
+const installReportSrc = installReportStart >= 0 && installReportEnd > installReportStart
+  ? src.slice(installReportStart, installReportEnd) : '';
+check('install reports also clear status in the job scope against the latest store',
+  installReportSrc.includes("const scope = typeof job.projectPath === 'string' ? job.projectPath : ppNow;")
+    && installReportSrc.includes('mark(r.name, null, scope);')
+    && installReportSrc.includes('if (scope === ppNow) load(scope);'));
 
 // ── the switch's local fallback matches the shared DSH primitive ────────────
 // Modern DSH resolves `@deepseek-ai/dsh-client-ui-primitives/client` from the
@@ -325,12 +347,12 @@ check('both languages describe the cheap check',
 // facts moved onto the check button and the quiet label beside it.
 console.log('\n--- the full-page layout ---');
 check('the footer hint is gone from the list body', !src.includes("key: 'auto'"));
-check('the check button explains itself as a tooltip',
-  src.includes("disabled: checking, title: tt('autoHint')"));
+check('the check button explains itself through the Tooltip channel',
+  src.includes("tip('ck', tt('autoHint'), h(ButtonC, {"));
 check('the last-check age is a quiet label in the toolbar beside it',
-  src.includes("key: 'lc'") && src.includes("tt('lastCheck') + ' ' + lastCheckText()"));
-check('the label carries both facts as its tooltip',
-  src.includes("title: tt('autoHint') + '  \\u00b7  ' + tt('lastCheck') + ' ' + lastCheckText()"));
+  src.includes("tip('lc',") && src.includes("tt('lastCheck') + ' ' + lastCheckText()"));
+check('the label carries both facts through the Tooltip channel',
+  src.includes("tip('lc', tt('autoHint') + '  \\u00b7  ' + tt('lastCheck') + ' ' + lastCheckText(),"));
 check('the page column is centred and capped like the other main pages',
   sheet.includes('max-width:calc(960px + 2 * clamp(24px, 4vw, 48px))')
     && sheet.includes('margin:0 auto')
@@ -586,7 +608,8 @@ const installedHeadSrc = installedHeadStart >= 0 && installedHeadEnd > installed
   ? src.slice(installedHeadStart, installedHeadEnd) : '';
 check('the installed toolbar actions are all md Buttons',
   installedHeadSrc.includes("variant: 'ghost', size: 'md', key: 'rf'")
-    && installedHeadSrc.includes("variant: 'primary', size: 'md', key: 'ck'")
+    && installedHeadSrc.includes("tip('ck', tt('autoHint'), h(ButtonC, {")
+    && installedHeadSrc.includes("variant: 'primary', size: 'md', onClick: onCheck, disabled: checking,")
     && !installedHeadSrc.includes("size: 'sm'"));
 const renderResultStart = src.indexOf('const renderResult = (r) => {');
 const renderResultEnd = src.indexOf("return h('div', { className: 'dshsk-row', key: k }, kids);", renderResultStart);
@@ -631,7 +654,7 @@ function officialStub(name) {
 }
 
 const officialPrimitives = {};
-for (const name of ['Button', 'Input', 'Switch', 'Tag', 'SegmentedControl', 'Checkbox']) {
+for (const name of ['Button', 'Input', 'Switch', 'Tag', 'SegmentedControl', 'Checkbox', 'Tooltip', 'Menu']) {
   officialPrimitives[name] = officialStub(name);
 }
 
@@ -680,6 +703,10 @@ function makeMount(component) {
     if (typeof type === 'function') {
       if (type.__official !== undefined) {
         result.official.push({ name: type.__official, props: node.props, children: node.children });
+        // These two wrap other elements: Tooltip in children, Menu in its
+        // anchor prop. Walk into them so the wrapped Button/Tag is asserted.
+        if (type.__official === 'Tooltip') expand(node.children, result);
+        if (type.__official === 'Menu') expand(node.props.anchor, result);
         return;
       }
       const prev = renderFrame;
@@ -756,8 +783,10 @@ const checkFirst = buttonWithText(firstOfficial, '检查全部更新');
 check('header actions are official Buttons at the agreed sizes',
   refreshFirst !== undefined && refreshFirst.props.variant === 'ghost' && refreshFirst.props.size === 'md'
     && checkFirst !== undefined && checkFirst.props.variant === 'primary' && checkFirst.props.size === 'md'
-    && typeof checkFirst.props.onClick === 'function'
-    && checkFirst.props.title === '检查只比对提交编号，不下载任何内容。');
+    && typeof checkFirst.props.onClick === 'function');
+check('the check button explanation rides on the official Tooltip',
+  firstOfficial.official.some((e) => e.name === 'Tooltip'
+    && e.props.label === '检查只比对提交编号，不下载任何内容。'));
 const filterFirst = firstOfficial.official.find((e) => e.name === 'Input'
   && e.props.placeholder === '按名称或描述筛选已安装技能');
 check('the installed filter is the official Input with controlled value and event callback',
@@ -769,8 +798,16 @@ const scopeTrigger = firstOfficial.official.find((e) => e.name === 'Button'
   && String(e.props.className).includes('dshsk-ddtoggle'));
 check('the scope dropdown trigger is the official outline Button',
   scopeTrigger !== undefined && scopeTrigger.props.variant === 'outline'
-    && scopeTrigger.props.size === 'md' && scopeTrigger.props['aria-haspopup'] === 'listbox'
+    && scopeTrigger.props.size === 'md' && scopeTrigger.props['aria-haspopup'] === 'menu'
     && typeof scopeTrigger.props.onClick === 'function');
+const scopeMenu = firstOfficial.official.find((e) => e.name === 'Menu');
+check('the scope dropdown is the official controlled Menu',
+  scopeMenu !== undefined && scopeMenu.props.open === false
+    && Array.isArray(scopeMenu.props.items) && scopeMenu.props.items.length >= 1
+    && scopeMenu.props.items[0].id === 'opt:'
+    && scopeMenu.props.selectedId === 'opt:'
+    && typeof scopeMenu.props.onSelect === 'function'
+    && typeof scopeMenu.props.onClose === 'function');
 
 // Seed the installed list (the effects that would fetch it are inert here).
 seedInstalled(officialMount);
@@ -800,10 +837,13 @@ check('status and metadata tags use the official Tag tone palette',
   hasOfficialTag('owner/repo', 'neutral') && hasOfficialTag('有可用更新', 'info')
     && hasOfficialTag('本地已改', 'warning') && hasOfficialTag('固定版本', 'warning')
     && hasOfficialTag('覆盖 another-skill', 'warning'));
+const ghTagTip = installedOfficial.official.find((e) => e.name === 'Tooltip'
+  && e.props.label === 'GitHub: owner/repo / skills/demo @ main');
 const ghTagWrap = installedOfficial.hosts.find((n) => n.type === 'span'
-  && n.props.title === 'GitHub: owner/repo / skills/demo @ main');
-check('a tag tooltip survives the official Tag through a titled wrapper',
-  ghTagWrap !== undefined && textOf(ghTagWrap.children) === 'GitHub owner/repo / skills/demo');
+  && String(n.props.className).includes('dshsk-tagwrap'));
+check('a tag tooltip uses the official Tooltip around the shared Tag',
+  ghTagTip !== undefined && ghTagWrap !== undefined
+    && textOf(ghTagWrap.children) === 'GitHub owner/repo / skills/demo');
 
 // Disabled and title travel through the official Button; busy travels through
 // the official Switch.
@@ -812,7 +852,8 @@ const currentOfficial = officialMount.render();
 const currentUpdate = buttonWithText(currentOfficial, '更新');
 check('a current row disables official Update and keeps its explanation title',
   currentUpdate !== undefined && currentUpdate.props.disabled === true
-    && currentUpdate.props.title === '已是最新，未做任何改动。');
+    && currentOfficial.official.some((e) => e.name === 'Tooltip'
+      && e.props.label === '已是最新，未做任何改动。'));
 hooks[5] = { '': { 'demo-skill': { status: 'update', locallyModified: true } } };
 hooks[44] = 'demo-skill';
 const busyOfficial = officialMount.render();
@@ -929,6 +970,14 @@ check('the fallback renders the hand-built Tag with tone data',
   fallbackTags.length >= 4 && fallbackTags.some((n) => n.props['data-tone'] === 'info')
     && fallbackTags.some((n) => n.props['data-tone'] === 'warning')
     && fallbackTags.some((n) => n.props['data-tone'] === 'neutral'));
+const fallbackTip = fallbackInstalled.hosts.find((n) => n.type === 'span'
+  && String(n.props.className) === 'dshsk-tipwrap' && n.props.title === '全部用户技能（全局）');
+const fallbackMenu = fallbackInstalled.hosts.find((n) => n.type === 'span'
+  && String(n.props.className).includes('dshsk-dd') && n.props.tabIndex === -1);
+check('the fallback renders its own Tooltip and Menu around the scope picker',
+  fallbackTip !== undefined && fallbackMenu !== undefined
+    && fallbackInstalled.hosts.some((n) => n.type === 'button'
+      && String(n.props.className).includes('dshsk-ddtoggle')));
 const fallbackUpdate = fallbackInstalled.hosts.find((n) => n.type === 'button'
   && textOf(n.children) === '更新' && String(n.props.className).includes('dshsk-btn'));
 check('the fallback renders the hand-built Button as primary sm',
