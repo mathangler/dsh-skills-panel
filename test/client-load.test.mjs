@@ -34,11 +34,28 @@ const check = (label, cond, detail) => {
 const styleTags = [];
 const styleTag = { dataset: {}, textContent: '', remove() {} };
 
+// The render test at the end needs stateful hooks; the bundle-contract checks
+// above never call them. `useEffect` stays inert so no host call, timer or SSE
+// connection starts from this harness.
+let renderFrame = null;
 const React = {
   // Real enough to walk: the icon is asserted on its element tree, so the
   // factory has to keep the type, props and children it was handed.
-  createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
-  useState: () => [undefined, () => {}],
+  createElement: (type, props, ...children) => {
+    const nextProps = props || {};
+    if (children.length > 0) nextProps.children = children.length === 1 ? children[0] : children;
+    return { type, props: nextProps, children };
+  },
+  useState: (initial) => {
+    const value = typeof initial === 'function' ? initial() : initial;
+    if (renderFrame === null) return [value, () => {}];
+    const frame = renderFrame;
+    const index = frame.index++;
+    if (!(index in frame.hooks)) frame.hooks[index] = value;
+    return [frame.hooks[index], (next) => {
+      frame.hooks[index] = typeof next === 'function' ? next(frame.hooks[index]) : next;
+    }];
+  },
   useEffect: () => {},
   useContext: () => undefined,
   createContext: () => ({}),
@@ -227,11 +244,36 @@ check('the dead dictionary keys stay gone',
 check('both languages carry the new keys',
   src.includes("track: 'Track source'") && src.includes("track: '关联来源'"));
 
-// ── the switch is the shared DSH primitive ──────────────────────────────────
-// A skills row's toggle sits beside toggles the plugin panel draws with
-// `@deepseek-ai/dsh-client-ui-primitives`. This panel cannot import it — only
-// React and the baseline seeds resolve — so the copy has to be checked instead.
-console.log('\n--- the switch matches the shared primitive ---');
+// ── a finished update closes its own row ────────────────────────────────────
+// Reported symptom: after a successful update the Update button was clickable
+// again. The success branch deleted the row's verdict instead of recording it
+// as current, so `known` was false and the update count did not drop.
+console.log('\n--- a finished update disables its row ---');
+const reportStart = src.indexOf('const reportJob = (job) => {');
+const reportEnd = src.indexOf('const followJob = (job) => {');
+const reportJobSrc = reportStart >= 0 && reportEnd > reportStart
+  ? src.slice(reportStart, reportEnd) : '';
+const currentMark = "mark(job.name, { status: 'current', ...(r.rebased === true ? { rebased: true } : {}) });";
+check('the finished-update reporter is present', reportJobSrc !== '');
+check('a successful update records the row as current instead of deleting it',
+  reportJobSrc.includes(currentMark) && !reportJobSrc.includes('mark(job.name, null)'));
+check('the successful update wording is unchanged',
+  reportJobSrc.includes("say('UPDATED ' + r.name + ' (' + r.written.length + ' entries, ' + String(r.via) + ')');"));
+check('the up-to-date branch keeps only a real rebased verdict',
+  new RegExp("if \\(r\\.upToDate\\) \\{\\s*" + currentMark.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + "\\s*say\\(tt\\('noChange'\\)")
+    .test(reportJobSrc));
+check('the Update button is disabled by current-and-not-rebased',
+  src.includes("const known = st !== undefined && st.status === 'current' && st.rebased !== true;")
+    && src.includes('disabled: updatingName === s.name || known,'));
+check('the update count only counts rows still marked update',
+  src.includes("return updates[k] !== undefined && updates[k] !== null && updates[k].status === 'update';"));
+
+// ── the switch's local fallback matches the shared DSH primitive ────────────
+// Modern DSH resolves `@deepseek-ai/dsh-client-ui-primitives/client` from the
+// shared baseline and the panel uses the official Switch. An older host has no
+// such module, so the local fallback's CSS still has to match the primitive
+// exactly. The official path is exercised by the render test at the end.
+console.log('\n--- the switch fallback matches the shared primitive ---');
 check('geometry matches Switch.module.css',
   sheet.includes('.dshsk-switch{box-sizing:border-box;position:relative;flex:0 0 auto;'
     + 'width:36px;height:20px;padding:2px;border:0;border-radius:999px;corner-shape:round;'));
@@ -458,8 +500,10 @@ console.log('\n--- GitHub repository install ---');
     src.includes("h('span', { className: 'dshsk-name' }, c.name)")
       && src.includes("c.description ? h('div', { className: 'dshsk-desc' }, c.description) : null")
       && src.includes("c.rel === '' ? tt('ghRootPath') : c.rel"));
-  check('multiple candidates are single-select radio buttons',
-    src.includes("type: 'radio', className: 'dshsk-radio', name: 'dshsk-gh-choice'")
+  check('multiple candidates use the official Checkbox under single-select semantics',
+    src.includes("className: 'dshsk-choice', checked: picked, label: c.name,")
+      && src.includes('onChange: function () { choose(); }')
+      && !src.includes("type: 'radio'") && !src.includes('dshsk-gh-choice')
       && src.includes("setGhPick(list.length === 1 ? list[0].rel : null)")
       && src.includes("ghCandidates.length > 1 ? h('span', { key: 'h' }, tt('ghPickHint')) : null"));
   check('a single candidate is installable at once',
@@ -487,7 +531,7 @@ console.log('\n--- GitHub repository install ---');
     src.includes('if (s.github) {') && src.includes("s.github.path ? ' / ' + s.github.path : ''")
       && src.includes('tt(\'ghUpstream\') + \' \' + upstream'));
   check('a pinned row shows its pinned marker and offers no Update button',
-    src.includes("tags.push(h('span', { className: 'dshsk-tag dshsk-warn', key: 'pin' }, tt('pinnedVersion')))")
+    src.includes("tags.push(tagEl('pin', 'warning', tt('pinnedVersion')))")
       && src.includes('if (s.mode === \'install\' && !(s.github && s.github.pinned)) {'));
   check('the check summary does not count fixed entries as checked',
     src.includes('if (x.mode === \'install\' && !(x.github && x.github.pinned)) total += 1;'));
@@ -525,9 +569,377 @@ check('no separate card around the GitHub form', sheet.includes('.dshsk-gh{displ
 check('candidates are shared rows inside the shared list', src.includes("className: 'dshsk-row',")
   && src.includes("h('div', { className: 'dshsk-list', key: 'list' }, ghRows)")
   && !src.includes('dshsk-ghitem') && !src.includes('dshsk-ghlist'));
-check('candidate name, path and meta use the shared name/tag styles', src.includes("h('span', { className: 'dshsk-tag' }, c.rel === '' ? tt('ghRootPath') : c.rel)")
-  && src.includes("h('span', { className: 'dshsk-tag', key: 's' }, String(ghInfo.source))")
-  && sheet.includes('.dshsk-tag{border:.5px solid var(--dsw-alias-border-l3)'));
+check('candidate name, path and meta use the shared Checkbox and Tag components',
+  src.includes("className: 'dshsk-choice', checked: picked, label: c.name,")
+    && src.includes("tagEl('p', 'neutral', c.rel === '' ? tt('ghRootPath') : c.rel)")
+    && src.includes("tagEl('s', 'neutral', String(ghInfo.source))")
+    && sheet.includes('.dshsk-tag{display:inline-flex;align-items:center;border-radius:999px;'));
+
+// ── rendering the panel: official primitives, then the local fallback ──────
+//
+// The checked-in bundle must use DSH's own controls when the shared module
+// resolves, yet still mount and work when an older host rejects the require.
+// This miniature renderer walks the element tree (the real React is not a
+// dependency of this package), keeps Panel's hook state, and expands local
+// function components. Official components are stubbed markers so their props
+// can be asserted directly.
+console.log('\n--- the panel renders the official primitives ---');
+
+function textOf(node) {
+  if (node === null || node === undefined || typeof node === 'boolean') return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(textOf).join('');
+  if (typeof node === 'object') return node.children === undefined ? '' : textOf(node.children);
+  return '';
+}
+
+function officialStub(name) {
+  const component = function () { return null; };
+  component.__official = name;
+  return component;
+}
+
+const officialPrimitives = {};
+for (const name of ['Button', 'Input', 'Switch', 'Tag', 'SegmentedControl', 'Checkbox']) {
+  officialPrimitives[name] = officialStub(name);
+}
+
+let capturedWithPrimitives = null;
+// eslint-disable-next-line no-new-func
+new Function('window', 'document', src)(
+  { __ModuleLoader__: { load: (m) => { capturedWithPrimitives = m; } } },
+  {
+    createElement: () => ({ dataset: {}, textContent: '', remove() {} }),
+    head: { appendChild: () => {} },
+  },
+);
+const requiredSpecifiers = [];
+const modWithPrimitives = capturedWithPrimitives.factory((specifier) => {
+  requiredSpecifiers.push(specifier);
+  if (specifier === 'react') return React;
+  if (specifier === '@deepseek-ai/dsh-client-ui-primitives/client') return officialPrimitives;
+  throw new Error('unexpected require: ' + specifier);
+});
+check('the panel asks for the shared primitives module from the baseline id',
+  requiredSpecifiers.includes('@deepseek-ai/dsh-client-ui-primitives/client'));
+
+const registeredOfficial = {};
+modWithPrimitives.apply({
+  effect: (fn) => { const off = fn(); return typeof off === 'function' ? off : () => {}; },
+  slots: {
+    inject: (n, fn) => fn(),
+    register: (reg, comp) => { registeredOfficial[reg.name] = comp; return () => {}; },
+  },
+  locale: {
+    getSnapshot: () => ({ active: 'zh', locales: [{ id: 'en' }, { id: 'zh' }] }),
+    register: () => () => {},
+    bind: () => null,
+    subscribe: () => () => {},
+  },
+  uiWorkspace: { pickDirectory: () => Promise.resolve(null) },
+});
+
+function makeMount(component) {
+  const rootFrame = { hooks: [], index: 0 };
+  function expand(node, result) {
+    if (node === null || node === undefined || typeof node === 'boolean') return;
+    if (Array.isArray(node)) { for (const child of node) expand(child, result); return; }
+    if (typeof node !== 'object') return;
+    const type = node.type;
+    if (typeof type === 'function') {
+      if (type.__official !== undefined) {
+        result.official.push({ name: type.__official, props: node.props, children: node.children });
+        return;
+      }
+      const prev = renderFrame;
+      renderFrame = { hooks: [], index: 0 };
+      let child;
+      try { child = type(node.props); } finally { renderFrame = prev; }
+      expand(child, result);
+      return;
+    }
+    if (typeof type === 'string') {
+      result.hosts.push(node);
+      expand(node.children, result);
+    }
+  }
+  function render() {
+    rootFrame.index = 0;
+    const prev = renderFrame;
+    renderFrame = rootFrame;
+    let out;
+    try { out = component({}); } finally { renderFrame = prev; }
+    const result = { official: [], hosts: [] };
+    expand(out, result);
+    return result;
+  }
+  return { rootFrame, render };
+}
+
+function buttonWithText(tree, label) {
+  return tree.official.find((e) => e.name === 'Button' && textOf(e.children) === label);
+}
+
+function openTab(mount, label) {
+  const before = mount.render();
+  const tab = before.hosts.find((n) => n.type === 'button' && n.props.role === 'tab'
+    && textOf(n.children) === label);
+  if (tab === undefined) throw new Error('tab not found: ' + label);
+  tab.props.onClick();
+  return mount.render();
+}
+
+// Panel's useState order: 3 = skills, 4 = installed map, 5 = update map,
+// 44 = toggle write in flight. Seeding those is how this harness mounts the
+// installed rows without running effects (no fetch, SSE or timers).
+function seedInstalled(mount) {
+  const state = mount.rootFrame.hooks;
+  state[3] = [{
+    name: 'demo-skill', description: 'A demo skill', source: 'owner/repo',
+    modelInvocable: true, togglable: true, mode: 'install', userInvocable: true,
+    dir: '/tmp/demo-skill', ownerNote: null,
+    github: { source: 'owner/repo', path: 'skills/demo', refName: 'main', pinned: false },
+    shadowsGlobal: 'another-skill',
+  }, {
+    name: 'pinned-skill', description: 'A pinned skill', source: 'owner/repo',
+    modelInvocable: false, togglable: true, mode: 'install', userInvocable: false,
+    dir: '/tmp/pinned-skill', ownerNote: null,
+    github: { source: 'owner/repo', path: 'skills/pinned', refName: 'v1', pinned: true },
+  }];
+  state[4] = {};
+  state[5] = { '': { 'demo-skill': { status: 'update', locallyModified: true } } };
+  state[44] = '';
+}
+
+const PanelOfficial = registeredOfficial['settings.section'];
+check('the panel still registers when the official primitives load', typeof PanelOfficial === 'function');
+const officialMount = makeMount(PanelOfficial);
+const firstOfficial = officialMount.render();
+const hooks = officialMount.rootFrame.hooks;
+check('the panel state order is the one the render test seeds',
+  hooks.length === 45 && hooks[1] === 'installed' && hooks[2] === '' && hooks[3] === null
+    && hooks[4] !== null && hooks[5] !== null);
+
+const refreshFirst = buttonWithText(firstOfficial, '刷新');
+const checkFirst = buttonWithText(firstOfficial, '检查全部更新');
+check('header actions are official Buttons at the agreed sizes',
+  refreshFirst !== undefined && refreshFirst.props.variant === 'ghost' && refreshFirst.props.size === 'sm'
+    && checkFirst !== undefined && checkFirst.props.variant === 'primary' && checkFirst.props.size === 'md'
+    && typeof checkFirst.props.onClick === 'function'
+    && checkFirst.props.title === '检查只比对提交编号，不下载任何内容。');
+const filterFirst = firstOfficial.official.find((e) => e.name === 'Input'
+  && e.props.placeholder === '按名称或描述筛选已安装技能');
+check('the installed filter is the official Input with controlled value and event callback',
+  filterFirst !== undefined && filterFirst.props.value === ''
+    && typeof filterFirst.props.onChange === 'function'
+    && String(filterFirst.props.className).includes('dshsk-input')
+    && filterFirst.props['aria-label'] === '按名称或描述筛选已安装技能');
+const scopeTrigger = firstOfficial.official.find((e) => e.name === 'Button'
+  && String(e.props.className).includes('dshsk-ddtoggle'));
+check('the scope dropdown trigger is the official outline Button',
+  scopeTrigger !== undefined && scopeTrigger.props.variant === 'outline'
+    && scopeTrigger.props.size === 'md' && scopeTrigger.props['aria-haspopup'] === 'listbox'
+    && typeof scopeTrigger.props.onClick === 'function');
+
+// Seed the installed list (the effects that would fetch it are inert here).
+seedInstalled(officialMount);
+const installedOfficial = officialMount.render();
+const updateOfficial = buttonWithText(installedOfficial, '更新');
+const viewOfficial = buttonWithText(installedOfficial, '查看');
+const removeOfficial = buttonWithText(installedOfficial, '移除');
+check('row actions are official sm Buttons with their handlers intact',
+  viewOfficial !== undefined && viewOfficial.props.variant === 'ghost' && viewOfficial.props.size === 'sm'
+    && typeof viewOfficial.props.onClick === 'function'
+    && updateOfficial !== undefined && updateOfficial.props.variant === 'primary'
+    && updateOfficial.props.size === 'sm' && updateOfficial.props.disabled === false
+    && typeof updateOfficial.props.onClick === 'function');
+check('destructive row actions stay ghost with the error-toned action class',
+  removeOfficial !== undefined && removeOfficial.props.variant === 'ghost'
+    && removeOfficial.props.size === 'sm'
+    && String(removeOfficial.props.className).includes('dshsk-action-danger'));
+const switchOfficial = installedOfficial.official.find((e) => e.name === 'Switch');
+check('the skill toggle is the official Switch with state, label and change callback',
+  switchOfficial !== undefined && switchOfficial.props.checked === true
+    && switchOfficial.props.label === '自动注入到模型 context'
+    && switchOfficial.props.disabled === false && typeof switchOfficial.props.onChange === 'function');
+const officialTags = installedOfficial.official.filter((e) => e.name === 'Tag')
+  .map((e) => ({ text: textOf(e.children), tone: e.props.tone }));
+const hasOfficialTag = (text, tone) => officialTags.some((t) => t.text === text && t.tone === tone);
+check('status and metadata tags use the official Tag tone palette',
+  hasOfficialTag('owner/repo', 'neutral') && hasOfficialTag('有可用更新', 'info')
+    && hasOfficialTag('本地已改', 'warning') && hasOfficialTag('固定版本', 'warning')
+    && hasOfficialTag('覆盖 another-skill', 'warning'));
+const ghTagWrap = installedOfficial.hosts.find((n) => n.type === 'span'
+  && n.props.title === 'GitHub: owner/repo / skills/demo @ main');
+check('a tag tooltip survives the official Tag through a titled wrapper',
+  ghTagWrap !== undefined && textOf(ghTagWrap.children) === 'GitHub owner/repo / skills/demo');
+
+// Disabled and title travel through the official Button; busy travels through
+// the official Switch.
+hooks[5] = { '': { 'demo-skill': { status: 'current' } } };
+const currentOfficial = officialMount.render();
+const currentUpdate = buttonWithText(currentOfficial, '更新');
+check('a current row disables official Update and keeps its explanation title',
+  currentUpdate !== undefined && currentUpdate.props.disabled === true
+    && currentUpdate.props.title === '已是最新，未做任何改动。');
+hooks[5] = { '': { 'demo-skill': { status: 'update', locallyModified: true } } };
+hooks[44] = 'demo-skill';
+const busyOfficial = officialMount.render();
+const busySwitch = busyOfficial.official.find((e) => e.name === 'Switch');
+check('a write in flight disables the official Switch', busySwitch !== undefined
+  && busySwitch.props.disabled === true);
+hooks[44] = '';
+
+// GitHub install: official SegmentedControl, Input, Checkbox and Buttons.
+hooks[18] = '';
+hooks[21] = {
+  source: 'owner/repo', refKind: 'branch', refName: 'main', follow: true,
+  candidates: [
+    { rel: '', name: 'repo-root', description: 'Root skill' },
+    { rel: 'skills/demo', name: 'Demo skill', description: 'Nested skill' },
+  ],
+};
+hooks[22] = null;
+hooks[23] = {};
+hooks[24] = null;
+const githubOfficial = openTab(officialMount, 'GitHub 安装');
+const targetSeg = githubOfficial.official.find((e) => e.name === 'SegmentedControl'
+  && e.props.id === 'dshsk-target');
+check('the install target is the official SegmentedControl',
+  targetSeg !== undefined && targetSeg.props.value === 'global'
+    && targetSeg.props.label === '安装到' && Array.isArray(targetSeg.props.options)
+    && targetSeg.props.options.length === 2 && typeof targetSeg.props.onChange === 'function');
+const candidateBoxes = githubOfficial.official.filter((e) => e.name === 'Checkbox');
+check('multiple candidates render the official Checkbox and no radio input',
+  candidateBoxes.length === 2 && candidateBoxes.every((b) => b.props.checked === false)
+    && candidateBoxes.some((b) => b.props.label === 'Demo skill'));
+candidateBoxes.find((b) => b.props.label === 'Demo skill').props.onChange(true);
+const pickedOfficial = officialMount.render();
+const pickedBoxes = pickedOfficial.official.filter((e) => e.name === 'Checkbox');
+check('a candidate selection flows through Checkbox.onChange and stays single-select',
+  pickedBoxes.find((b) => b.props.label === 'Demo skill').props.checked === true
+    && pickedBoxes.find((b) => b.props.label === 'repo-root').props.checked === false);
+const ghInstall = buttonWithText(pickedOfficial, '安装这个技能');
+check('the GitHub install action is an official md primary Button',
+  ghInstall !== undefined && ghInstall.props.variant === 'primary' && ghInstall.props.size === 'md'
+    && ghInstall.props.disabled === false && typeof ghInstall.props.onClick === 'function');
+const ghInput = pickedOfficial.official.find((e) => e.name === 'Input'
+  && e.props.placeholder === 'owner/repo 或 GitHub 链接');
+ghInput.props.onChange({ target: { value: 'owner/repo' } });
+const typedOfficial = officialMount.render();
+const typedInput = typedOfficial.official.find((e) => e.name === 'Input'
+  && e.props.placeholder === 'owner/repo 或 GitHub 链接');
+const readButton = buttonWithText(typedOfficial, '读取仓库');
+check('the official Input callback feeds the controlled form and enables Read',
+  typedInput !== undefined && typedInput.props.value === 'owner/repo'
+    && readButton !== undefined && readButton.props.disabled === false
+    && readButton.props.variant === 'primary' && readButton.props.size === 'md');
+typedOfficial.official.find((e) => e.name === 'SegmentedControl' && e.props.id === 'dshsk-target')
+  .props.onChange('project');
+const projectOfficial = officialMount.render();
+const targetProject = projectOfficial.official.find((e) => e.name === 'SegmentedControl'
+  && e.props.id === 'dshsk-target');
+check('SegmentedControl.onChange carries the chosen value into state',
+  targetProject !== undefined && targetProject.props.value === 'project');
+
+// Search and import forms.
+const findOfficial = openTab(officialMount, '搜索安装');
+const searchInput = findOfficial.official.find((e) => e.name === 'Input'
+  && e.props.placeholder === '搜索 skills.sh');
+const searchButton = buttonWithText(findOfficial, '搜索 skills.sh');
+check('the search form uses the official Input and md primary Button',
+  searchInput !== undefined && searchButton !== undefined
+    && searchButton.props.variant === 'primary' && searchButton.props.size === 'md'
+    && searchButton.props.disabled === true);
+searchInput.props.onChange({ target: { value: 'ab' } });
+const searchedOfficial = officialMount.render();
+const searchButton2 = buttonWithText(searchedOfficial, '搜索 skills.sh');
+check('typing in the official Input enables the search action',
+  searchButton2 !== undefined && searchButton2.props.disabled === false);
+
+const importOfficial = openTab(officialMount, '导入');
+const modeSeg = importOfficial.official.find((e) => e.name === 'SegmentedControl'
+  && e.props.id === 'dshsk-import-mode');
+const srcInput = importOfficial.official.find((e) => e.name === 'Input'
+  && e.props.placeholder === '技能目录或 SKILL.md 路径');
+const importButton = buttonWithText(importOfficial, '导入');
+const browseButton = buttonWithText(importOfficial, '浏览…');
+check('the import form uses official Input, SegmentedControl and Buttons',
+  modeSeg !== undefined && modeSeg.props.value === 'link' && srcInput !== undefined
+    && importButton !== undefined && importButton.props.variant === 'primary'
+    && importButton.props.size === 'md' && importButton.props.disabled === true
+    && browseButton !== undefined && browseButton.props.size === 'md');
+srcInput.props.onChange({ target: { value: '/tmp/demo' } });
+modeSeg.props.onChange('copy');
+const importOfficial2 = officialMount.render();
+const modeSeg2 = importOfficial2.official.find((e) => e.name === 'SegmentedControl'
+  && e.props.id === 'dshsk-import-mode');
+const importButton2 = buttonWithText(importOfficial2, '导入');
+check('the import values stay controlled through the official callbacks',
+  modeSeg2 !== undefined && modeSeg2.props.value === 'copy'
+    && importButton2 !== undefined && importButton2.props.disabled === false);
+
+// ── the same panel on a host without the shared primitives ──────────────────
+console.log('\n--- the local fallback renders when the primitives are missing ---');
+const fallbackMount = makeMount(registered['settings.section'].comp);
+seedInstalled(fallbackMount);
+const fallbackInstalled = fallbackMount.render();
+check('no official component is used when the module is missing',
+  fallbackInstalled.official.length === 0);
+const fallbackSwitch = fallbackInstalled.hosts.find((n) => n.type === 'button'
+  && n.props.role === 'switch');
+check('the fallback renders the hand-built Switch',
+  fallbackSwitch !== undefined && String(fallbackSwitch.props.className).includes('dshsk-switch')
+    && fallbackSwitch.props['aria-checked'] === 'true'
+    && fallbackSwitch.props['aria-label'] === '自动注入到模型 context');
+const fallbackTags = fallbackInstalled.hosts.filter((n) => n.type === 'span'
+  && n.props['data-tone'] !== undefined && String(n.props.className).includes('dshsk-tag'));
+check('the fallback renders the hand-built Tag with tone data',
+  fallbackTags.length >= 4 && fallbackTags.some((n) => n.props['data-tone'] === 'info')
+    && fallbackTags.some((n) => n.props['data-tone'] === 'warning')
+    && fallbackTags.some((n) => n.props['data-tone'] === 'neutral'));
+const fallbackUpdate = fallbackInstalled.hosts.find((n) => n.type === 'button'
+  && textOf(n.children) === '更新' && String(n.props.className).includes('dshsk-btn'));
+check('the fallback renders the hand-built Button as primary sm',
+  fallbackUpdate !== undefined
+    && String(fallbackUpdate.props.className).includes('dshsk-btn-primary')
+    && String(fallbackUpdate.props.className).includes('dshsk-btn-sm')
+    && typeof fallbackUpdate.props.onClick === 'function');
+const fallbackFilter = fallbackInstalled.hosts.find((n) => n.type === 'input'
+  && n.props.placeholder === '按名称或描述筛选已安装技能');
+check('the fallback renders the hand-built Input',
+  fallbackFilter !== undefined && String(fallbackFilter.props.className).includes('dshsk-in')
+    && fallbackFilter.props.value === '' && typeof fallbackFilter.props.onChange === 'function');
+
+const fallbackFind = openTab(fallbackMount, '搜索安装');
+const fallbackSearch = fallbackFind.hosts.find((n) => n.type === 'input'
+  && n.props.placeholder === '搜索 skills.sh');
+const fallbackSearchButton = fallbackFind.hosts.find((n) => n.type === 'button'
+  && textOf(n.children) === '搜索 skills.sh');
+const fallbackSegButtons = fallbackFind.hosts.filter((n) => n.type === 'button'
+  && n.props.role === 'tab' && String(n.props.className).includes('dshsk-segbtn'));
+check('the fallback renders the hand-built SegmentedControl and search controls',
+  fallbackSearch !== undefined && fallbackSearchButton !== undefined
+    && fallbackSegButtons.length === 2
+    && fallbackSegButtons.some((n) => n.props['aria-selected'] === 'true'));
+
+fallbackMount.rootFrame.hooks[21] = {
+  source: 'owner/repo', refKind: 'branch', refName: 'main', follow: true,
+  candidates: [
+    { rel: '', name: 'repo-root', description: 'Root skill' },
+    { rel: 'skills/demo', name: 'Demo skill', description: 'Nested skill' },
+  ],
+};
+const fallbackGithub = openTab(fallbackMount, 'GitHub 安装');
+const fallbackBoxes = fallbackGithub.hosts.filter((n) => n.type === 'input'
+  && n.props.type === 'checkbox');
+check('the fallback renders the hand-built Checkbox for candidates',
+  fallbackBoxes.length === 2 && fallbackBoxes.every((n) => typeof n.props.onChange === 'function'));
+fallbackBoxes[0].props.onChange({ target: { checked: true } });
+const fallbackGithub2 = fallbackMount.render();
+check('the fallback Checkbox callback still selects a candidate and reveals Install',
+  fallbackGithub2.hosts.some((n) => n.type === 'button'
+    && textOf(n.children) === '安装这个技能' && typeof n.props.onClick === 'function'));
 
 console.log('');
 if (failed.length > 0) {
