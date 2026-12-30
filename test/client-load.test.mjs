@@ -399,7 +399,7 @@ check('a link keeps its own badge and delete hint',
 console.log('\n--- the built-in page ---');
 check('both languages name the tab',
   src.includes("tabBuiltIn: 'Built in'") && src.includes("tabBuiltIn: '内置'"));
-check('the tab is its own view', src.includes("setView('builtin')") && src.includes("view === 'builtin'"));
+check('the tab is its own view', src.includes("tabButton('builtin',") && src.includes("view === 'builtin' ? builtInHead"));
 check('the split follows the host\'s ownerNote',
   src.includes("s.ownerNote === 'not-owned'") && src.includes("s.ownerNote === 'no-directory'"));
 check('the installed tab lists only rows that can act',
@@ -497,7 +497,7 @@ console.log('\n--- GitHub repository install ---');
       && ['github-inspect', 'github-install'].every((k) => hostKeys.includes(k)));
   check('GitHub install has its own tab, separate from skills.sh search',
     src.includes("tabGithub: 'GitHub install'") && src.includes("tabGithub: 'GitHub 安装'")
-      && src.includes("setView('github')") && src.includes("tt('tabGithub')"));
+      && src.includes("tabButton('github', tt('tabGithub'))"));
   check('the GitHub block lives in that tab, not in the Find & install head',
     src.includes('const githubHead = [') && src.includes('githubBlock,')
       && src.indexOf('githubBlock,', src.indexOf('const githubHead = [')) > 0
@@ -570,16 +570,15 @@ console.log('\n--- GitHub repository install ---');
       && host.includes('{ refSpec: jobRef, job: j }'));
 }
 
-// An install's completion is reported from the long-lived SSE listener, which
-// closes over helpers created on the first render. The note must be stamped
-// with the tab that is current *now*, or a GitHub/skills.sh install started
-// under 搜索安装 says nothing there and only appears under 已安装.
-console.log('\n--- install result shows in the tab where it was started ---');
-check('the success/failure note follows the latest tab, not the first render',
-  src.includes("let viewNow = 'installed';")
-    && src.includes('viewNow = view;')
-    && src.includes('const say = (text) => setNote({ v: viewNow, text: String(text) });'));
-check('the note is still shown only for its own tab', src.includes("const noteForView = (note !== null && note.v === view) ? note.text : '';"));
+// An install's completion is reported from the long-lived SSE listener. The
+// note used to be stamped with the tab current at that moment, which meant a
+// result vanished the moment the user looked at another tab. It is now one
+// panel-wide status line, visible wherever the user goes next.
+console.log('\n--- install result is panel-wide ---');
+check('the success/failure note is not tied to the tab it was raised on',
+  !src.includes('note.v === view')
+    && src.includes('const say = (text) => setNote({ text: String(text) });')
+    && src.includes('const noteForView = note !== null ? note.text : \'\';'));
 check('the SSE job path reports settlement through say', src.includes("say('OK ' + r.name + ' -> ' + r.dir")
   && src.includes("say('FAILED: ' + d2)"));
 
@@ -654,7 +653,7 @@ function officialStub(name) {
 }
 
 const officialPrimitives = {};
-for (const name of ['Button', 'Input', 'Switch', 'Tag', 'SegmentedControl', 'Checkbox', 'Tooltip', 'Menu']) {
+for (const name of ['Button', 'Input', 'Switch', 'Tag', 'SegmentedControl', 'Checkbox', 'Tooltip', 'Menu', 'SearchField']) {
   officialPrimitives[name] = officialStub(name);
 }
 
@@ -787,13 +786,24 @@ check('header actions are official Buttons at the agreed sizes',
 check('the check button explanation rides on the official Tooltip',
   firstOfficial.official.some((e) => e.name === 'Tooltip'
     && e.props.label === '检查只比对提交编号，不下载任何内容。'));
-const filterFirst = firstOfficial.official.find((e) => e.name === 'Input'
+const filterFirst = firstOfficial.official.find((e) => e.name === 'SearchField'
   && e.props.placeholder === '按名称或描述筛选已安装技能');
-check('the installed filter is the official Input with controlled value and event callback',
+check('the installed filter is the official SearchField with controlled value and clear button',
   filterFirst !== undefined && filterFirst.props.value === ''
     && typeof filterFirst.props.onChange === 'function'
+    && typeof filterFirst.props.onClear === 'function'
+    && filterFirst.props.clearLabel === '清除搜索'
     && String(filterFirst.props.className).includes('dshsk-input')
     && filterFirst.props['aria-label'] === '按名称或描述筛选已安装技能');
+filterFirst.props.onChange('alpha');
+const filterTyped = officialMount.render().official.find((e) => e.name === 'SearchField'
+  && e.props.placeholder === '按名称或描述筛选已安装技能');
+check('typing reaches the controlled SearchField value', filterTyped !== undefined && filterTyped.props.value === 'alpha');
+filterTyped.props.onClear();
+const filterCleared = officialMount.render().official.find((e) => e.name === 'SearchField'
+  && e.props.placeholder === '按名称或描述筛选已安装技能');
+check('the SearchField clear control empties the filter',
+  filterCleared !== undefined && filterCleared.props.value === '');
 const scopeTrigger = firstOfficial.official.find((e) => e.name === 'Button'
   && String(e.props.className).includes('dshsk-ddtoggle'));
 check('the scope dropdown trigger is the official outline Button',
@@ -916,17 +926,17 @@ check('SegmentedControl.onChange carries the chosen value into state',
 
 // Search and import forms.
 const findOfficial = openTab(officialMount, '搜索安装');
-const searchInput = findOfficial.official.find((e) => e.name === 'Input'
+const searchInput = findOfficial.official.find((e) => e.name === 'SearchField'
   && e.props.placeholder === '搜索 skills.sh');
 const searchButton = buttonWithText(findOfficial, '搜索 skills.sh');
-check('the search form uses the official Input and md primary Button',
+check('the search form uses the official SearchField and md primary Button',
   searchInput !== undefined && searchButton !== undefined
     && searchButton.props.variant === 'primary' && searchButton.props.size === 'md'
     && searchButton.props.disabled === true);
-searchInput.props.onChange({ target: { value: 'ab' } });
+searchInput.props.onChange('ab');
 const searchedOfficial = officialMount.render();
 const searchButton2 = buttonWithText(searchedOfficial, '搜索 skills.sh');
-check('typing in the official Input enables the search action',
+check('typing in the official SearchField enables the search action',
   searchButton2 !== undefined && searchButton2.props.disabled === false);
 
 const importOfficial = openTab(officialMount, '导入');
@@ -990,6 +1000,27 @@ const fallbackFilter = fallbackInstalled.hosts.find((n) => n.type === 'input'
 check('the fallback renders the hand-built Input',
   fallbackFilter !== undefined && String(fallbackFilter.props.className).includes('dshsk-in')
     && fallbackFilter.props.value === '' && typeof fallbackFilter.props.onChange === 'function');
+// The primitives this host actually ships do not export SearchField (they use
+// it internally), so the shape the panel renders is the local wrapper around
+// the Input with a clear button.
+const fallbackSearchWrap = fallbackInstalled.hosts.find((n) => n.type === 'span'
+  && String(n.props.className) === 'dshsk-search');
+check('the search box wraps the Input and offers Clear only once it has text',
+  fallbackSearchWrap !== undefined
+    && !fallbackInstalled.hosts.some((n) => n.type === 'button'
+      && String(n.props.className) === 'dshsk-searchclear'));
+fallbackFilter.props.onChange({ target: { value: 'demo' } });
+const fallbackTyped = fallbackMount.render();
+const clearBtn = fallbackTyped.hosts.find((n) => n.type === 'button'
+  && String(n.props.className) === 'dshsk-searchclear');
+check('typing reveals the local Clear button', clearBtn !== undefined
+  && clearBtn.props['aria-label'] === '清除搜索');
+clearBtn.props.onClick({ currentTarget: { parentElement: { querySelector: () => null } } });
+const fallbackCleared = fallbackMount.render();
+const clearedFilter = fallbackCleared.hosts.find((n) => n.type === 'input'
+  && n.props.placeholder === '按名称或描述筛选已安装技能');
+check('the local Clear button empties the field', clearedFilter !== undefined
+  && clearedFilter.props.value === '');
 
 const fallbackFind = openTab(fallbackMount, '搜索安装');
 const fallbackSearch = fallbackFind.hosts.find((n) => n.type === 'input'
